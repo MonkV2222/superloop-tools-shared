@@ -4,6 +4,19 @@ This records changes to the projected shared distribution. The tools repository'
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-28
+
+### Changed
+
+- `superloop-publication-selection` refuses every path and rule pattern that begins with an ASCII letter and a colon, on Linux too. On Windows, joining `C:x` to an output directory leaves that directory. If you track a name such as `a:b` at the top of your tree, rename it and update its rules; excluding it is not enough. `notes:old` and `dir/a:b` still pass.
+- In `superloop-file-publication`, `publish_batch` and `ensure_distinct_outputs` refuse an empty path before anything is written. Until now `publish_batch` failed on it only at the last step, when earlier files could already be replaced, and `ensure_distinct_outputs` accepted it. The error is `WorkingDirectory`.
+- The `superloop-file-publication` README explains when the system can refuse replacement and how much room the temporary name needs.
+
+### Fixed
+
+- On Windows, `superloop-file-publication` could not replace a file that another program was reading, or publish to a long path. It now uses `std::fs::rename`, which should work for readers that share deletion, as Rust's `File::open` does, and for long paths. We have not tried this on Windows. On Linux nothing changes. It needs `tempfile` 3.20.0 or later. So does `superloop-test-support`. If your lock file holds an older one, run `cargo update -p tempfile`.
+- On Windows, `superloop-file-publication` took `C:out` and the absolute path of the same file for two outputs, and the later one overwrote the earlier one. It should now refuse the pair. We have not tried this on Windows. On Linux `C:out` is an ordinary name.
+
 ## [0.34.1] - 2026-12-28
 
 ### Added
@@ -49,7 +62,8 @@ This records changes to the projected shared distribution. The tools repository'
 
 - Prepare the first generated Git source distribution of `superloop-execwrap` and `superloop-test-support`: source-faithful crate trees, a projected Cargo workspace, public contracts, both licences and source provenance. On Linux, the shared release battery verifies the projected workspace on the selected nightly and current stable toolchains and two independent Git consumers on stable; Rust 1.90 and other Unix platforms remain unverified. Compatibility: no earlier shared release or compatibility promise exists; consumption begins with a pinned Git revision after publication, not a package registry.
 
-[Unreleased]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.34.1...HEAD
+[Unreleased]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.24.0...v0.34.1
 [0.24.0]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.22.0...v0.24.0
 [0.22.0]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.21.0...v0.22.0

@@ -369,7 +369,8 @@ fn sort_issues(issues: &mut Vec<Issue>) {
 }
 
 fn safe_path(path: &str) -> bool {
-    !path.is_empty()
+    !matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+        && !path.is_empty()
         && !path.contains(['\0', '\n', '\r', '\\'])
         && path.split('/').all(|part| {
             !part.is_empty() && part != "." && part != ".." && !part.eq_ignore_ascii_case(".git")
@@ -414,6 +415,26 @@ mod tests {
 
     fn path(value: &str) -> RelPath {
         RelPath::new(value).expect("valid path")
+    }
+
+    /// ´test:unit:drive-prefixes-are-refused-in-paths-and-rules´
+    #[test]
+    fn drive_prefixes_are_refused_in_paths_and_rules() {
+        for name in ["C:/out", "c:x", "a:b", "Z:"] {
+            assert!(RelPath::new(name).is_err());
+            let spec = Spec {
+                rules: vec![Rule {
+                    pattern: format!("{name}/"),
+                    class: Class::Include,
+                    reserved: true,
+                }],
+                ..Spec::default()
+            };
+            assert!(Plan::new(spec).is_err());
+        }
+        for name in ["notes:old", "dir/a:b", "1:x", "é:x"] {
+            assert!(RelPath::new(name).is_ok());
+        }
     }
 
     /// # Panics
