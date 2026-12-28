@@ -44,6 +44,43 @@ fn relative_and_absolute_spellings_of_one_destination_are_aliased() {
         .expect_err("one destination named two ways");
 }
 
+/// ´test:unit:an-empty-output-path-is-refused´
+#[test]
+fn an_empty_output_path_is_refused() {
+    assert!(matches!(
+        crate::ensure_distinct_outputs(&[("only", std::path::Path::new(""))]),
+        Err(crate::OutputValidationError::WorkingDirectory(_))
+    ));
+}
+
+/// ´test:unit:batch-refuses-aliases-before-creating-parents´
+#[test]
+fn batch_refuses_aliases_before_creating_parents() {
+    use crate::{BatchPublicationError, PublicationAsset, PublicationMode};
+
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("missing");
+    let plain = parent.join("out");
+    let other = parent.join("sub/../out");
+    let assets = [
+        PublicationAsset {
+            role: "first",
+            path: &plain,
+            bytes: b"one",
+        },
+        PublicationAsset {
+            role: "second",
+            path: &other,
+            bytes: b"two",
+        },
+    ];
+    assert!(matches!(
+        crate::publish_batch(&assets, PublicationMode::Public),
+        Err(BatchPublicationError::AliasedOutputs(_))
+    ));
+    assert!(!parent.exists());
+}
+
 // ADR-017: role uniqueness is lexical. Host-level aliasing is not
 // detected, because detecting some aliases while a host may replace or
 // remount a path at any moment establishes no boundary. These two
@@ -131,35 +168,84 @@ mod publication {
             .collect()
     }
 
-    /// ´test:unit:single-file-publication-covers-absent-current-stale-and-mode-only´
+    /// ´test:unit:a-staged-file-starts-owner-only-and-is-always-new´
     #[cfg(unix)]
     #[test]
-    fn single_file_publication_covers_absent_current_stale_and_mode_only() {
-        use std::os::unix::fs::PermissionsExt as _;
+    fn a_staged_file_starts_owner_only_and_is_always_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("staged");
 
+        crate::create_staged(&path).unwrap();
+        assert_eq!(mode_of(&path), 0o600);
+        let again = crate::create_staged(&path).unwrap_err();
+        assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(again.to_string().contains("staged"));
+    }
+
+    /// ´test:unit:a-reader-keeps-the-old-bytes-while-its-file-is-replaced´
+    #[test]
+    fn a_reader_keeps_the_old_bytes_while_its_file_is_replaced() {
+        use std::io::Read as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("open");
+        std::fs::write(&path, b"old").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+
+        crate::publish_file(&path, b"new", PublicationMode::Public).unwrap();
+
+        let mut seen = Vec::new();
+        reader.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, b"old");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(staged_leftovers(dir.path()), [] as [std::string::String; 0]);
+    }
+
+    /// ´test:unit:a-failed-replacement-removes-the-staged-file´
+    #[test]
+    fn a_failed_replacement_removes_the_staged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("occupied");
+        std::fs::create_dir(&path).unwrap();
+
+        crate::publish_file(&path, b"new", PublicationMode::Public).unwrap_err();
+        assert!(path.is_dir());
+        assert_eq!(staged_leftovers(dir.path()), [] as [std::string::String; 0]);
+    }
+
+    /// ´test:unit:single-file-publication-covers-absent-current-stale-and-mode-only´
+    #[test]
+    fn single_file_publication_covers_absent_current_stale_and_mode_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("single");
         let publish = |bytes| crate::publish_file(&path, bytes, PublicationMode::Public).unwrap();
 
         assert!(publish(b"one").bytes_changed);
         assert_eq!(std::fs::read(&path).unwrap(), b"one");
+        #[cfg(unix)]
         assert_eq!(mode_of(&path), 0o644);
         let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
 
         assert!(publish(b"one").unchanged());
         assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime);
 
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o4755)).unwrap();
-        let repaired = publish(b"one");
-        assert!(!repaired.bytes_changed);
-        assert!(repaired.mode_changed);
-        assert_eq!(mode_of(&path), 0o644);
-        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o4755)).unwrap();
+            let repaired = publish(b"one");
+            assert!(!repaired.bytes_changed);
+            assert!(repaired.mode_changed);
+            assert_eq!(mode_of(&path), 0o644);
+            assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+        }
 
         let changed = publish(b"two");
         assert!(changed.bytes_changed);
         assert!(!changed.mode_changed);
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        #[cfg(unix)]
         assert_eq!(mode_of(&path), 0o644);
     }
 
@@ -504,7 +590,6 @@ mod publication {
     }
 
     /// ´test:unit:stale-bytes-are-republished-rather-than-mode-repaired´
-    #[cfg(unix)]
     #[test]
     fn stale_bytes_are_republished_rather_than_mode_repaired() {
         let dir = tempfile::tempdir().unwrap();
@@ -518,6 +603,7 @@ mod publication {
             !results[0].change.mode_changed,
             "a republished member carries its mode from staging, not from a repair"
         );
+        #[cfg(unix)]
         assert_eq!(mode_of(&out), 0o644);
     }
 
@@ -552,7 +638,6 @@ mod publication {
     }
 
     /// ´test:unit:an-absent-destination-is-stale-in-every-publication-class´
-    #[cfg(unix)]
     #[test]
     fn an_absent_destination_is_stale_in_every_publication_class() {
         use crate::PublicationMode;
