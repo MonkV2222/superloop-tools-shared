@@ -146,6 +146,14 @@ impl PublicationMode {
 /// # Errors
 ///
 /// Propagates the underlying `fchmod` failure.
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::missing_const_for_fn,
+        clippy::unnecessary_wraps,
+        reason = "The shared interface performs a fallible permission change on Unix"
+    )
+)]
 fn set_publication_mode(file: &std::fs::File, mode: PublicationMode) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -204,7 +212,7 @@ fn destination_mode_matches(path: &Path, mode: PublicationMode) -> bool {
 
 /// Non-Unix hosts carry no equivalent bits, so mode never differs.
 #[cfg(not(unix))]
-fn destination_mode_matches(_path: &Path, _mode: PublicationMode) -> bool {
+const fn destination_mode_matches(_path: &Path, _mode: PublicationMode) -> bool {
     true
 }
 
@@ -229,7 +237,11 @@ fn repair_publication_mode(path: &Path, mode: PublicationMode) -> io::Result<()>
 ///
 /// Never fails on these hosts.
 #[cfg(not(unix))]
-fn repair_publication_mode(_path: &Path, _mode: PublicationMode) -> io::Result<()> {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Callers propagate permission failures through the same signature on Unix"
+)]
+const fn repair_publication_mode(_path: &Path, _mode: PublicationMode) -> io::Result<()> {
     Ok(())
 }
 

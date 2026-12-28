@@ -6,6 +6,9 @@ version = [1, 0, 0]
 rows = []
 
 [[include.rows]]
+pattern = ".gitattributes"
+
+[[include.rows]]
 pattern = ".gitignore"
 
 [[include.rows]]
@@ -25,6 +28,9 @@ pattern = ".linter/shape.toml"
 
 [[include.rows]]
 pattern = "CHANGELOG.md"
+
+[[include.rows]]
+pattern = "CONTRIBUTING.md"
 
 [[include.rows]]
 pattern = "Cargo.toml"
