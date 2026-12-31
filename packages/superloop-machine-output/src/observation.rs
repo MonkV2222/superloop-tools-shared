@@ -17,7 +17,7 @@ pub fn write_observation_line<W: io::Write, T: Serialize>(
     writer: &mut W,
     envelope: &T,
 ) -> io::Result<()> {
-    let json = serde_json::to_string(envelope)?;
+    let json = super::encode_json(envelope)?;
     if json.len().saturating_add(1) > MAX_OBSERVATION_LINE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

@@ -947,7 +947,7 @@ pub fn emit_control_plane_record(record: &ControlPlaneRecord) -> io::Result<()> 
 /// # Errors
 /// Returns an error if serialisation or stderr writing fails.
 pub fn emit_stderr_json<T: Serialize>(value: &T) -> io::Result<()> {
-    let json = serde_json::to_string(value)?;
+    let json = encode_json(value)?;
     let mut writer = LockedStderrWriter::new();
     write_prepared_json_line(&mut writer, &json)
 }
@@ -983,7 +983,7 @@ pub fn try_emit_stderr_json_with_retry<T: Serialize>(value: &T) -> io::Result<bo
 /// # Errors
 /// Returns an error if serialisation or stderr writing fails.
 pub fn try_emit_stderr_json<T: Serialize>(value: &T) -> io::Result<bool> {
-    let json = serde_json::to_string(value)?;
+    let json = encode_json(value)?;
     let Some(mut writer) = LockedStderrWriter::try_new() else {
         return Ok(false);
     };
@@ -992,8 +992,51 @@ pub fn try_emit_stderr_json<T: Serialize>(value: &T) -> io::Result<bool> {
     Ok(true)
 }
 
-fn write_json_line<W: Write, T: serde::Serialize>(writer: &mut W, value: &T) -> io::Result<()> {
+/// Encode a compact JSON value without a trailing newline.
+///
+/// For the same serialised value, `emit_result`, `emit_stderr_json` and the
+/// observation writers publish exactly this text followed by one line feed.
+/// `String::len` counts the bytes before that line feed.
+///
+/// Keys and values use lowercase Unicode escapes for DEL and C1 controls.
+/// Raw JSON fragments retain their spacing except that line breaks become spaces.
+///
+/// # Errors
+/// Returns the serialisation error if the value cannot be represented as JSON.
+pub fn encode_json<T: Serialize + ?Sized>(value: &T) -> serde_json::Result<String> {
     let json = serde_json::to_string(value)?;
+    Ok(escape_controls(&json).unwrap_or(json))
+}
+
+// Both serde_json and tracing produce complete JSON here. A literal DEL or C1
+// can only occur inside a string, and a literal CR or LF only between tokens.
+// A backslash directly before a control is the second of an escaped pair.
+fn escape_controls(json: &str) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut controls = json
+        .char_indices()
+        .filter(|&(_, c)| matches!(c, '\u{7f}'..='\u{9f}' | '\r' | '\n'))
+        .peekable();
+    controls.peek()?;
+    let mut escaped = String::with_capacity(json.len());
+    let mut start = 0;
+    for (index, control) in controls {
+        escaped.push_str(&json[start..index]);
+        if matches!(control, '\r' | '\n') {
+            escaped.push(' ');
+        } else {
+            let code = u32::from(control);
+            let _written = write!(escaped, "\\u00{code:02x}");
+        }
+        start = index + control.len_utf8();
+    }
+    escaped.push_str(&json[start..]);
+    Some(escaped)
+}
+
+fn write_json_line<W: Write, T: serde::Serialize>(writer: &mut W, value: &T) -> io::Result<()> {
+    let json = encode_json(value)?;
     write_prepared_json_line(writer, &json)
 }
 
@@ -1150,7 +1193,15 @@ impl<F: Fn(&[u8])> Write for JsonDiagnostic<'_, F> {
 
 impl<F: Fn(&[u8])> Drop for JsonDiagnostic<'_, F> {
     fn drop(&mut self) {
-        (self.1)(&self.0);
+        let escaped = std::str::from_utf8(&self.0)
+            .ok()
+            .and_then(|line| escape_controls(line.trim_end_matches('\n')));
+        if let Some(mut line) = escaped {
+            line.push('\n');
+            (self.1)(line.as_bytes());
+        } else {
+            (self.1)(&self.0);
+        }
     }
 }
 
