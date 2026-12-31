@@ -10,6 +10,7 @@
 //!
 //! | Test                                  | What it covers                                    |
 //! |---------------------------------------|---------------------------------------------------|
+//! | `encode_json_escapes_control_keys_and_values` | Compact, reversible terminal escapes. |
 //! | `emit_result_real_stdout_through_public_api` | `emit_result` is callable through the crate's public API |
 //! | `debug_args_flattens_into_clap_parser` | `DebugArgs` composes via `#[command(flatten)]`     |
 //! | `debug_args_long_flag_toggles_debug`   | The `--debug` long flag flips the field           |
@@ -21,6 +22,25 @@ use serde::Serialize;
 use superloop_machine_output::{
     ControlPlaneFields, ControlPlaneRecordKind, DebugArgs, ExitClass, emit_result, parse_args_from,
 };
+
+/// ´test:integration:encode-json-escapes-control-keys-and-values´
+#[test]
+fn encode_json_escapes_control_keys_and_values() {
+    let value = serde_json::json!({"\u{9b}": "\u{7f}\u{80}\u{9b}\u{9f}\u{a0}\\u009b\n"});
+    let line = superloop_machine_output::encode_json(&value).expect("JSON object");
+    assert_eq!(line, r#"{"\u009b":"\u007f\u0080\u009b\u009f \\u009b\n"}"#);
+    let adjacent = superloop_machine_output::encode_json("\\\u{9b}").expect("string");
+    assert_eq!(adjacent, r#""\\\u009b""#);
+    let decoded: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
+    assert_eq!(decoded, value);
+
+    let raw = serde_json::value::RawValue::from_string("[\r\n\"x\u{9b}\", 1.00]".into())
+        .expect("raw list");
+    let line = superloop_machine_output::encode_json(&*raw).expect("one line");
+    assert_eq!(line, r#"[  "x\u009b", 1.00]"#);
+    let invalid = std::collections::BTreeMap::from([((1, 2), 3)]);
+    assert!(superloop_machine_output::encode_json(&invalid).is_err());
+}
 
 /// Minimal command-line fixture that composes `DebugArgs` through clap.
 #[derive(Parser)]

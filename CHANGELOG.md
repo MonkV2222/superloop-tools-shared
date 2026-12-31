@@ -4,6 +4,16 @@ This records changes to the projected shared distribution. The tools repository'
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-31
+
+### Added
+
+- `superloop-machine-output` adds `encode_json` for callers that need the published line without its line feed.
+
+### Changed
+
+- JSON writers and tracing events in `superloop-machine-output` escape U+007F–U+009F so terminals cannot interpret them. Escaped bytes count towards the observation limit. A record just below it may now be refused. Literal carriage returns and line feeds in raw JSON become spaces. The decoded text is the same. If you compare or hash raw lines, update the expected bytes.
+
 ## [0.35.0] - 2026-12-28
 
 ### Changed
@@ -62,7 +72,8 @@ This records changes to the projected shared distribution. The tools repository'
 
 - Prepare the first generated Git source distribution of `superloop-execwrap` and `superloop-test-support`: source-faithful crate trees, a projected Cargo workspace, public contracts, both licences and source provenance. On Linux, the shared release battery verifies the projected workspace on the selected nightly and current stable toolchains and two independent Git consumers on stable; Rust 1.90 and other Unix platforms remain unverified. Compatibility: no earlier shared release or compatibility promise exists; consumption begins with a pinned Git revision after publication, not a package registry.
 
-[Unreleased]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.35.0...v0.37.0
 [0.35.0]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.24.0...v0.34.1
 [0.24.0]: https://github.com/coraxloop/superloop-tools-shared/compare/v0.22.0...v0.24.0

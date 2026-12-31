@@ -101,7 +101,7 @@ fn observation_records_are_bounded_identified_and_classified() {
     assert_eq!(bytes.last(), Some(&b'\n'));
     let too_large = ControlPlaneRecord::observation(
         "example",
-        json!({"value": "x".repeat(MAX_OBSERVATION_LINE)}),
+        json!({"value": "\u{9b}".repeat(MAX_OBSERVATION_LINE / 4)}),
     );
     let mut refused = Vec::new();
     assert_eq!(
@@ -198,10 +198,7 @@ struct FixtureCli {
 /// touching the real `stdout()` lock (which would interleave
 /// with cargo's own captured-output machinery).
 fn emit_result_to<W: Write, T: Serialize>(mut w: W, value: &T) -> io::Result<()> {
-    let json = serde_json::to_string(value)?;
-    w.write_all(json.as_bytes())?;
-    w.write_all(b"\n")?;
-    w.flush()
+    super::write_json_line(&mut w, value)
 }
 
 /// ´test:unit:emit-result-writes-one-json-line´
@@ -216,6 +213,11 @@ fn emit_result_writes_one_json_line() {
     emit_result_to(&mut buf, &value).expect("emit must succeed for a writable buffer");
 
     assert_eq!(buf, b"{\"a\":1,\"b\":2}\n");
+
+    buf.clear();
+    let controls = json!({"\u{9b}": "\u{9b}"});
+    emit_result_to(&mut buf, &controls).expect("control record");
+    assert_eq!(buf, b"{\"\\u009b\":\"\\u009b\"}\n");
 }
 
 /// ´test:unit:emit-result-propagates-writer-error´
@@ -391,13 +393,16 @@ fn tty_refusal_record_carries_fields() {
 /// ´test:unit:panic-record-suppresses-payload-and-location´
 #[test]
 fn panic_record_suppresses_payload_and_location() {
-    let record = ControlPlaneRecord::panic("fixture", Some("main"));
-    let value = serde_json::to_value(record).unwrap();
+    let record = ControlPlaneRecord::panic("fixture", Some("main\u{9b}"));
+    let mut bytes = Vec::new();
+    crate::write_json_line(&mut bytes, &record).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r"main\u009b"));
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
 
     assert_eq!(value["kind"], json!("panic"));
     assert_eq!(value["fields"]["type"], json!("panic"));
     assert_eq!(value["fields"]["exit_code"], json!(1));
-    assert_eq!(value["fields"]["thread"], json!("main"));
+    assert_eq!(value["fields"]["thread"], json!("main\u{9b}"));
     assert!(value["fields"].get("payload").is_none());
     assert!(value["fields"].get("location").is_none());
 }
@@ -950,7 +955,7 @@ fn json_diagnostic_layer_composes_with_another_layer() {
     tracing::subscriber::with_default(registry, || {
         let span = tracing::info_span!("request", request_id = 7);
         let _entered = span.enter();
-        tracing::info!(answer = 42, "composition witness");
+        tracing::info!(answer = 42, "composition witness\u{9b}");
     });
     assert_eq!(seen.load(Ordering::Relaxed), 1);
     let actual = composed.lock().expect("capture lock").clone();
@@ -964,11 +969,14 @@ fn json_diagnostic_layer_composes_with_another_layer() {
     tracing::subscriber::with_default(subscriber, || {
         let span = tracing::info_span!("request", request_id = 7);
         let _entered = span.enter();
-        tracing::info!(answer = 42, "composition witness");
+        tracing::info!(answer = 42, "composition witness\u{9b}");
     });
     let expected = legacy.lock().expect("capture lock").clone();
     let actual = String::from_utf8(actual).expect("composed JSON");
-    let expected = String::from_utf8(expected).expect("legacy JSON");
+    let expected = String::from_utf8(expected)
+        .expect("legacy JSON")
+        .replace('\u{9b}', r"\u009b");
+    assert!(actual.contains(r"witness\u009b"));
     assert!(actual.contains("\"spans\""), "{actual}");
     assert_eq!(mask_json_timestamp(&actual), mask_json_timestamp(&expected));
 }
@@ -1139,7 +1147,7 @@ fn panic_hook_child_entry() {
             crate::install_json_panic_hook("fixture");
             let _installed = crate::init_json_tracing(true, tracing::Level::INFO);
             let thread = std::thread::Builder::new()
-                .name("named-worker".to_string())
+                .name("named-worker\u{9b}".to_string())
                 .spawn(|| panic!("SECRET_THREAD_PAYLOAD"))
                 .expect("spawn named thread");
             let _ignored = thread.join();
@@ -1162,7 +1170,7 @@ fn panic_hook_child_entry() {
                 std::thread::sleep(Duration::from_millis(25));
             });
             held.recv().expect("wait for holder");
-            crate::install_json_panic_hook("fixture");
+            crate::install_json_panic_hook("fixture\u{9b}");
             panic!("BUSY_WRITER_PAYLOAD");
         }
         "racing-panic" => {
@@ -1210,7 +1218,8 @@ fn panic_hook_suppresses_named_thread_and_serializer_payloads() {
         let record: serde_json::Value = serde_json::from_str(&stderr).expect("panic record");
         assert_eq!(record["kind"], "panic");
         if mode == "named-thread" {
-            assert_eq!(record["fields"]["thread"], "named-worker");
+            assert!(stderr.contains(r"named-worker\u009b"));
+            assert_eq!(record["fields"]["thread"], "named-worker\u{9b}");
         }
     }
 }
@@ -1235,6 +1244,9 @@ fn panic_hook_waits_for_busy_writer_and_first_publisher() {
         assert_eq!(stderr.lines().count(), 1, "{mode}: {stderr}");
         let record: serde_json::Value = serde_json::from_str(&stderr).expect("panic record");
         assert_eq!(record["kind"], "panic");
+        if mode == "busy-writer" {
+            assert!(stderr.contains(r"fixture\u009b"));
+        }
         assert!(!stderr.contains("PAYLOAD"));
     }
 }
