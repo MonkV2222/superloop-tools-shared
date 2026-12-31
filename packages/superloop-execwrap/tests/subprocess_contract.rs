@@ -1,8 +1,7 @@
 //! Real child-process proofs of the library's capture and outcome contracts.
 
 use std::ffi::OsString;
-use std::os::unix::fs::FileTypeExt;
-use std::path::Path;
+use std::path::PathBuf;
 use superloop_execwrap::{ExecError, ExecOutcome, RoutingConfig, preflight_routing, run};
 
 fn shell(script: &str, config: &RoutingConfig) -> ExecOutcome {
@@ -19,8 +18,9 @@ fn raw_redirect_is_byte_exact() {
         redirect: Some(log.clone()),
         ..RoutingConfig::default()
     };
+    // In a UTF-8 locale BSD tr can encode octal 245 as a multibyte character.
     let result = shell(
-        r"printf '\377\376\000\033[31m'; head -c 65536 /dev/zero | tr '\000' '\245'; printf '\n'",
+        r"printf '\377\376\000\033[31m'; head -c 65536 /dev/zero | LC_ALL=C tr '\000' '\245'; printf '\n'",
         &config,
     );
     assert_eq!(result.exit_code, 0);
@@ -124,13 +124,31 @@ fn prefixed_redirect_tags_streams() {
 /// ´test:integration:data-loss-fails-a-successful-child´
 #[test]
 fn data_loss_fails_a_successful_child() {
-    assert!(
-        std::fs::metadata(Path::new("/dev/full"))
-            .is_ok_and(|metadata| metadata.file_type().is_char_device()),
-        "test prerequisite: /dev/full must be a character device"
-    );
+    #[cfg(not(target_os = "macos"))]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        let device = PathBuf::from("/dev/full");
+        assert!(
+            std::fs::metadata(&device).is_ok_and(|metadata| metadata.file_type().is_char_device()),
+            "test prerequisite: /dev/full must be a character device"
+        );
+        assert_capture_loss(device);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // Darwin opens /dev/fd/N by duplicating the descriptor. Keep the
+        // writer alive so opening succeeds, then the first write gets EPIPE.
+        let (reader, writer) = std::io::pipe().expect("fixture pipe");
+        drop(reader);
+        assert_capture_loss(format!("/dev/fd/{}", writer.as_raw_fd()).into());
+    }
+}
+
+fn assert_capture_loss(target: PathBuf) {
     let config = RoutingConfig {
-        redirect: Some("/dev/full".into()),
+        redirect: Some(target),
         ..RoutingConfig::default()
     };
     let result = shell("printf 'doomed bytes\\n'", &config);

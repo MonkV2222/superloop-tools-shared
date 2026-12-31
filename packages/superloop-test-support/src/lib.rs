@@ -83,11 +83,26 @@ fn publish(
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     let status = Command::new("/usr/bin/cp")
         .args(["--no-target-directory", "--reflink=never", "--"])
         .arg(stage.path())
         .arg(destination)
         .status()?;
+    // Darwin's dd opens one exact output path in the child, truncating an
+    // existing file in place. Pass paths as OS strings, including any '='.
+    #[cfg(target_os = "macos")]
+    let status = {
+        let mut input = std::ffi::OsString::from("if=");
+        input.push(stage.path());
+        let mut output = std::ffi::OsString::from("of=");
+        output.push(destination);
+        Command::new("/bin/dd")
+            .arg(input)
+            .arg(output)
+            .arg("status=none")
+            .status()?
+    };
     if !status.success() {
         return Err(io::Error::other(format!("fixture copy failed: {status}")));
     }

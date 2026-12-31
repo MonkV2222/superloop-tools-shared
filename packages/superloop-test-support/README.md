@@ -1,8 +1,8 @@
 # Executable fixture support · `guide:testsupport:executable-fixture-support`
 
-This development-only library publishes fixture images for tests that later execute them. Callers own private fixture directories and use `publish_new` for an absent destination or `modify_existing` for an existing regular destination. The two operations stage bytes in a nonexecutable file, run the declared `/usr/bin/cp` writer and verify the result. They do not serve as a generic command runner or a hostile-path custody API.
+This development-only library publishes fixture images for tests that later execute them. Callers own private fixture directories and use `publish_new` for an absent destination or `modify_existing` for an existing regular destination. The two operations stage bytes in a nonexecutable file, run a separate writer and verify the result. They do not serve as a generic command runner or a hostile-path custody API.
 
-The implementation uses Unix file modes and requires executable `/usr/bin/cp`. The tools' release battery exercises its publication fixture and an independent Git consumer on Linux with stable Rust and Rust 1.90.0. Other Unix platforms remain unverified.
+The implementation uses Unix file modes. On macOS, `/bin/dd` with `status=none` opens the exact output path in the child and truncates an existing file in place. Elsewhere the writer is GNU `/usr/bin/cp` with target-directory redirection and reflinks disabled. The tools' release battery exercises its publication fixture and an independent Git consumer on Linux with stable Rust and Rust 1.90.0. It does not establish support for other Unix platforms.
 
 **Specification (Isolated executable publication)** · `spec:testsupport:isolated-executable-publication`
 

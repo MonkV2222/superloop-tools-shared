@@ -24,15 +24,30 @@ fn hold_writer(path: &Path) -> Holder {
         .write(true)
         .open(path)
         .expect("open writer");
+    #[cfg(not(target_os = "macos"))]
     let metadata = writer.metadata().expect("writer identity");
+    // Darwin has no procfs. The child inherits the lock through its stdin
+    // descriptor, and a separate open can observe when the writer goes away.
+    #[cfg(target_os = "macos")]
+    writer.try_lock().expect("lock writer before transfer");
     let child = Command::new("/bin/sleep")
         .arg("30")
         .stdin(Stdio::from(writer))
         .spawn()
         .expect("start holder");
-    let inherited = fs::metadata(format!("/proc/{}/fd/0", child.id())).expect("held descriptor");
-    assert_eq!(identity(&metadata), identity(&inherited));
-    Holder(Some(child))
+    let holder = Holder(Some(child));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let pid = holder.0.as_ref().expect("holder").id();
+        let inherited = fs::metadata(format!("/proc/{pid}/fd/0")).expect("held descriptor");
+        assert_eq!(identity(&metadata), identity(&inherited));
+    }
+    #[cfg(target_os = "macos")]
+    assert!(matches!(
+        File::open(path).expect("probe inherited writer").try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    holder
 }
 
 /// ´test:unit:staged-writer-does-not-block-published-executable´
@@ -46,6 +61,11 @@ fn staged_writer_does_not_block_published_executable() {
         Ok(())
     })
     .expect("publish while staging writer is held");
+    #[cfg(target_os = "macos")]
+    File::open(&published)
+        .expect("published fixture")
+        .try_lock()
+        .expect("published inode is independent of the locked staging inode");
     assert!(
         Command::new(&published)
             .status()
@@ -58,14 +78,24 @@ fn staged_writer_does_not_block_published_executable() {
     let control = directory.path().join("writable-control");
     publish_new(&control, b"#!/bin/sh\nexit 0\n", 0o700).expect("control fixture");
     let mut control_holder = hold_writer(&control);
+    // Darwin can execute the script while its writer is still open. The
+    // inherited lock above supplies the independent check of that writer.
+    let execution = Command::new(&control).status();
+    #[cfg(not(target_os = "macos"))]
     assert_eq!(
-        Command::new(&control)
-            .status()
+        execution
             .expect_err("writable image must refuse execution")
             .raw_os_error(),
         Some(26)
     );
+    #[cfg(target_os = "macos")]
+    assert!(execution.expect("run writable control script").success());
     control_holder.release();
+    #[cfg(target_os = "macos")]
+    File::open(&control)
+        .expect("control fixture")
+        .try_lock()
+        .expect("control inode unlocked after reaping its writer");
     assert!(
         Command::new(&control)
             .status()
@@ -78,7 +108,7 @@ fn staged_writer_does_not_block_published_executable() {
 #[test]
 fn publication_checks_bytes_mode_and_rewrite_identity() {
     let directory = tempfile::tempdir().expect("fixture directory");
-    let destination = directory.path().join("fixture");
+    let destination = directory.path().join("fixture = target");
     publish_new(&destination, b"first", 0o700).expect("fresh publication");
     assert_eq!(fs::read(&destination).expect("fresh bytes"), b"first");
     assert_eq!(
@@ -115,6 +145,15 @@ fn publication_checks_bytes_mode_and_rewrite_identity() {
             .mode()
             & 0o777,
         0o500
+    );
+
+    // A shorter rewrite must truncate the previous contents, even after
+    // the previous publication removed the owner's write permission.
+    modify_existing(&destination, b"\0\xff", 0o500).expect("truncate in place");
+    assert_eq!(fs::read(&destination).expect("short bytes"), b"\0\xff");
+    assert_eq!(
+        identity(&regular_metadata(&destination).expect("shorter fixture")),
+        before
     );
 
     let invalid = directory.path().join("invalid");

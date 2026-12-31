@@ -1,7 +1,10 @@
-# This records the source of this tree; it is not a signature. Verify that the signed tools tag named by `tools_tag` resolves to `source_commit`.
-tools_tag = "v0.37.0"
-source_commit = "e56c3faf8d174179b89570c212b07c094e21c45c"
-source_tree = "2ac7e425169999941fbf20f6490104779923a3ac"
+# Downstream macOS test build. This branch is unsigned and has no release tag.
+# Start at shared_base, then copy the tracked package files and the relocated
+# README from source_commit. Keep the generated workspace manifest from the base.
+shared_base = "a7f0d441cd6f739f4db973e7007518c0414996b1"
+tools_base = "e56c3faf8d174179b89570c212b07c094e21c45c"
+source_repository = "https://github.com/MonkV2222/superloop-tools"
+source_commit = "64a834192f6955db1f40e92949f39c6843641a43"
+source_tree = "33a556294d42be56d9e488f939da2cea14a873bf"
 source_manifest_path = "public-set.shared.toml"
 source_manifest_blob = "202cf3e73e7484cb37dd82a4def5516e2dfb9a0b"
-projection_definition = "superloop-pack/shared-projection/1"
